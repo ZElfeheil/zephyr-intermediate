@@ -28,9 +28,21 @@ cd ~/isolation-exercise
 
 ## 2. Build the Docker image
 
+On Linux, run:
+
 ```
 docker build --build-arg UID=$(id -u) --build-arg GID=$(id -g) -t zephyr-sb:3.7.2 docker
 ```
+
+On macOS, especially on Apple Silicon, Docker Desktop runs this image through
+`linux/amd64`. Use a Linux-compatible group ID because macOS commonly uses GID 20,
+which conflicts with the image's `users` group:
+
+```
+docker build --platform linux/amd64 --build-arg UID=$(id -u) --build-arg GID=1000 -t zephyr-sb:3.7.2 docker
+```
+
+Start Docker Desktop before running the command.
 
 - `-t zephyr-sb:3.7.2` is the image name. The script looks for exactly this name, so do
   not change it.
