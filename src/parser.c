@@ -20,11 +20,7 @@ void parse_command(const char *cmd)
 		long index = strtol(cmd + 4, NULL, 10);
 		char value[SETTING_SIZE];
 
-		if (index < 0 || index >= ARRAY_SIZE(settings)) {
-			printk("parser: invalid setting index %ld\n", index);
-			return;
-		}
-
+		/* Bug: the index comes from the packet and is not checked against the table size. */
 		memcpy(value, settings[index], sizeof(value));
 		printk("parser: setting %ld = %.16s\n", index, value);
 		return;
