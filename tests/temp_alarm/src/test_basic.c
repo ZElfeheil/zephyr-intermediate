@@ -75,7 +75,20 @@ ZTEST(temp_alarm_check, test_below_threshold)
 	 * Check the status, and how the module talked to the sensor.
 	 * See TEST_SPEC.md "Suite temp_alarm_check" #1.
 	 */
-	ztest_test_skip();
+	struct temp_alarm_status status;
+
+	sensor_fake_set_temperature(20);
+	zassert_ok(temp_alarm_check(), "check must succeed");
+	zassert_ok(temp_alarm_get_status(&status), "get_status must succeed");
+
+	zassert_equal(status.last_temp, 20, "last_temp must be 20");
+	zassert_false(status.is_alarming, "is not alarming");
+
+	zassert_equal(fake_sensor_sample_fetch_fake.call_count, 1);
+	zassert_equal(fake_sensor_channel_get_fake.call_count, 1);
+	zassert_equal(fake_sensor_channel_get_fake.arg1_val, SENSOR_CHAN_AMBIENT_TEMP);
+	
+	
 }
 
 ZTEST(temp_alarm_check, test_at_threshold)
@@ -83,7 +96,15 @@ ZTEST(temp_alarm_check, test_at_threshold)
 	/* TODO(l8-task1): a reading equal to the threshold (30 C) is not an alarm.
 	 * See TEST_SPEC.md "Suite temp_alarm_check" #2.
 	 */
-	ztest_test_skip();
+	struct temp_alarm_status status;
+
+	sensor_fake_set_temperature(30);
+
+	zassert_ok(temp_alarm_check(), "check must succeed");
+	zassert_ok(temp_alarm_get_status(&status), "get_status must succeed");
+
+	zassert_false(status.is_alarming);
+	zassert_equal(status.alarm_count, 0U);
 }
 
 ZTEST(temp_alarm_check, test_above_threshold)
@@ -91,7 +112,16 @@ ZTEST(temp_alarm_check, test_above_threshold)
 	/* TODO(l8-task1): a reading of 40 C raises the alarm and counts it.
 	 * See TEST_SPEC.md "Suite temp_alarm_check" #3.
 	 */
-	ztest_test_skip();
+	struct temp_alarm_status status;
+
+	sensor_fake_set_temperature(40);
+
+	zassert_ok(temp_alarm_check(), "check must succeed");
+	zassert_ok(temp_alarm_get_status(&status), "get_status must succeed");
+
+	zassert_equal(status.last_temp, 40);
+	zassert_true(status.is_alarming);
+	zassert_equal(status.alarm_count, 1U);
 }
 
 /*
@@ -109,7 +139,26 @@ ZTEST(temp_alarm_threshold, test_new_threshold_clears_alarm)
 	 * above the reading. The alarm must clear and stay cleared.
 	 * See TEST_SPEC.md "Suite temp_alarm_threshold" #1.
 	 */
-	ztest_test_skip();
+	struct temp_alarm_status status;
+
+	sensor_fake_set_temperature(40);
+
+	/* First check raises the alarm. */
+	zassert_ok(temp_alarm_check(), "check must succeed");
+	zassert_ok(temp_alarm_get_status(&status), "get_status must succeed");
+	zassert_true(status.is_alarming);
+	zassert_equal(status.alarm_count, 1U);
+
+	/* Now raise the threshold should clears the alarm */
+	zassert_ok(temp_alarm_set_threshold(50), "setting threshold must succeed");
+	zassert_ok(temp_alarm_get_status(&status), "get_status must succeed");
+	zassert_false(status.is_alarming);
+
+	/* Second check */
+	zassert_ok(temp_alarm_check(), "second check must succeed");
+	zassert_ok(temp_alarm_get_status(&status), "get_status must succeed");
+	zassert_false(status.is_alarming);
+	zassert_equal(status.alarm_count, 1U);
 }
 
 /*
@@ -127,5 +176,23 @@ ZTEST(temp_alarm_reset, test_reset_clears_state)
 	 * The alarm state must clear, but the last reading must stay.
 	 * See TEST_SPEC.md "Suite temp_alarm_reset" #1.
 	 */
-	ztest_test_skip();
+	struct temp_alarm_status status;
+
+	sensor_fake_set_temperature(40);
+
+	/* Each above-threshold check increments the alarm count. */
+	zassert_ok(temp_alarm_check(), "first check must succeed");
+	zassert_ok(temp_alarm_check(), "second check must succeed");
+	zassert_ok(temp_alarm_check(), "third check must succeed");
+
+	zassert_ok(temp_alarm_get_status(&status), "get_status must succeed");
+	zassert_equal(status.alarm_count, 3U);
+
+	temp_alarm_reset();
+
+	zassert_ok(temp_alarm_get_status(&status), "get_status must succeed");
+	zassert_false(status.is_alarming);
+	zassert_equal(status.alarm_count, 0U);
+	zassert_equal(status.last_error, 0);
+	zassert_equal(status.last_temp, 40);
 }
