@@ -62,13 +62,31 @@ LOG_MODULE_REGISTER(homework, LOG_LEVEL_DBG);
  * Run this first, then replace with workqueue in Task 2.
  * ================================================================ */
 
-/* Shared flag between sensor_sim and polling_thread */
-//static volatile bool sensor_flag;
+/*
+ * Polling baseline measured on qemu_cortex_m3:
+ * QEMU's 10 ms clock resolution causes sleep rounding
+ *
+ * Sensor events:       10
+ * Processed events:    10
+ * Total wake-ups:      55
+ * Wasted wake-ups:     45 (81%)
+ *
+ * Each processed event required one useful wake-up:
+ *     wasted = total_wakeups - total_processed
+ *            = 55 - 10
+ *            = 45
+ *
+ * The workqueue implementation removes this periodic polling. Its
+ * handler runs only when a real sensor event submits or reschedules work.
+ */
 
 /* Statistics */
 static int total_events;
 static int total_wakeups;
 static int total_processed;
+static uint32_t last_sensor_tick;
+static int last_sensor_event;
+K_SEM_DEFINE(debounce_done, 0, 1);
  /* ================================================================*/
  /* TASKS Replace polling_thread with a k_work handler */
  /* ================================================================*/
@@ -88,9 +106,18 @@ static int total_processed;
  /* ================================================================*/
 static void debounce_work_handler(struct k_work *work)
 {
+    uint32_t handler_tick = k_uptime_get_32();
+    ARG_UNUSED(work);
     total_processed++;
-    LOG_INF("[Debounced-Handler] processed event %d  wakeups_so_far=%d  tick=%u",
-            total_processed, k_uptime_get_32());
+
+    LOG_INF("[Debounced-Handler] event=%d processed=%d wakeups=%d "
+            "sensor_tick=%u handler_tick=%u delay=%u",
+            last_sensor_event, total_processed, total_wakeups,
+            last_sensor_tick, handler_tick, handler_tick - last_sensor_tick);
+
+    if (total_processed == EVENT_COUNT) {
+        k_sem_give(&debounce_done);
+    }
 }
 
 // Define the work item for the debounce work
@@ -103,21 +130,6 @@ K_WORK_DELAYABLE_DEFINE(debounce_work, debounce_work_handler);
 static void sensor_sim_fn(void *p1, void *p2, void *p3)
 {
     for (int i = 0; i < EVENT_COUNT; i++) {
-        //k_msleep(SENSOR_MS);
-
-        total_events++;
-        LOG_INF("[SENSOR] event %d  tick=%u", i, k_uptime_get_32());
-
-        /*
-         * STARTER: set a flag for the polling thread.
-         *
-         * TASK 2: Replace these two lines with:*/
-          //  int ret = k_work_submit(&sensor_work);
-          //  if (ret < 0) { LOG_ERR("submit failed: %d", ret); }
-
-         /*Remove sensor_flag entirely once you do that*/
-        //sensor_flag = true;
-
         /*
          * BONUS: Replace the single k_msleep(SENSOR_MS) above with
          * a burst of 5 rapid events, then use k_work_reschedule in
@@ -125,15 +137,24 @@ static void sensor_sim_fn(void *p1, void *p2, void *p3)
          */
         for (int j = 0; j < BURST_COUNT; j++) {
             total_events++;
-            LOG_INF("[SENSOR] event %d (total=%d) tick=%u -> rescheduling (+%dms)",
-                i + 1, total_events, k_uptime_get_32(), DEBOUNCE_MS);
+            last_sensor_tick = k_uptime_get_32();
+	    last_sensor_event = total_events;
+
+            LOG_INF("[SENSOR] burst=%d event=%d total=%d tick=%u"
+                " -> rescheduling (+%dms)",
+                i + 1,
+                j + 1,
+                last_sensor_event,
+                last_sensor_tick,
+                DEBOUNCE_MS);
             k_work_reschedule(&debounce_work, K_MSEC(DEBOUNCE_MS));
-            k_msleep(BURST_MS/BURST_COUNT);
+            k_msleep(BURST_MS / BURST_COUNT);
         }
-        k_msleep(SENSOR_MS);
+        if (i + 1 < EVENT_COUNT) {
+            k_msleep(SENSOR_MS);
+        }
     }
 
-    //LOG_INF("[SENSOR] all events produced");
     LOG_INF("[SENSOR] Burst finished. Waiting for handler to fire...");
 }
 
@@ -145,39 +166,6 @@ static void sensor_sim_fn(void *p1, void *p2, void *p3)
 /*  if (sensor_flag) block below.                                      */
 /* ------------------------------------------------------------------ */
 
-// static void polling_fn(void *p1, void *p2, void *p3)
-// {
-//     ARG_UNUSED(p1); ARG_UNUSED(p2); ARG_UNUSED(p3);
-
-//     while (total_processed < EVENT_COUNT) {
-//         //k_msleep(POLL_MS);
-//         total_wakeups++;
-//         k_sem_take(&sensor_sem, K_FOREVER);
-//         total_processed++;
-
-//         /* if (sensor_flag) {
-//             sensor_flag = false;
-//             total_processed++;
-
-//             // This is the "real work". In Task 2 this goes into
-//             //* the k_work handler body.
-//             LOG_INF("[CONSUMER] processed event %d  wakeups_so_far=%d  tick=%u",
-//                     total_processed, total_wakeups,
-//                     k_uptime_get_32());
-//         } */
-//     }
-
-//     /* Summary after all events processed */
-//     LOG_INF("\n");
-//     LOG_INF("[SUMMARY] events=%d  total_wakeups=%d  wasted=%d",
-//             total_processed,
-//             total_wakeups,
-//             total_wakeups - total_processed);
-//     LOG_INF("[SUMMARY] wasted wakeups = %d%% of all wakeups",
-//             (total_wakeups - total_processed) * 100 /
-//             total_wakeups);
-//}
-
 /* ------------------------------------------------------------------ */
 /*  Threads                                                             */
 /*                                                                     */
@@ -186,7 +174,6 @@ static void sensor_sim_fn(void *p1, void *p2, void *p3)
 /* ------------------------------------------------------------------ */
 
 K_THREAD_DEFINE(sensor_thread,  STACK_SIZE, sensor_sim_fn, NULL, NULL, NULL, 5, 0, 0);
-//K_THREAD_DEFINE(polling_thread, STACK_SIZE, polling_fn,    NULL, NULL, NULL, 5, 0, 0);
 
 /* ================================================================
  * TASK 2 PLACEHOLDER - implement your solution here
@@ -211,21 +198,8 @@ K_THREAD_DEFINE(sensor_thread,  STACK_SIZE, sensor_sim_fn, NULL, NULL, NULL, 5, 
 
 int main(void)
 {
-    //LOG_INF("=== L3 Homework: Polling to Workqueue ===");
-    //LOG_INF("Starter: polling every %dms, sensor fires every %dms",
-    //        POLL_MS, SENSOR_MS);
-    //LOG_INF("Expected wasted wakeups: ~%d per event",
-    //        (SENSOR_MS / POLL_MS) - 1);
-    //LOG_INF("Run this, count wakeups, then convert to workqueue.");
-
-    /* Wait long enough for all events to complete */
-    // LOG_INF("=== L3 Homework: Workqueue Solution ===");
-    // k_msleep((EVENT_COUNT + 2) * SENSOR_MS + 500);
-    // LOG_INF("[SUMMARY] Produced: %d | Processed: %d | Wasted Wake-ups: 0",
-    //         total_events, total_processed);
-
     LOG_INF("=== L3 Homework: Bonus ===");
-    k_msleep((EVENT_COUNT + 2) * SENSOR_MS + 500);
+    k_sem_take(&debounce_done, K_FOREVER);
     LOG_INF("[SUMMARY] Produced: %d | Processed: %d | Wasted Wake-ups: 0",
             total_events, total_processed);
 
