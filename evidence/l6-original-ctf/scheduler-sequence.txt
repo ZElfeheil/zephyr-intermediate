@@ -1,0 +1,17 @@
+FRDM-MCXN947 CTF scheduler evidence
+Original priorities: control=7, maintenance=4
+Event sequence: 72
+
+[00:00:01.323872696] named_event: { name = "control_ready", arg0 = 72, arg1 = 18503 }
+[00:00:01.323891309] thread_switched_in: { thread_id = 805307104, name = "maintenance" }
+[00:00:01.323898756] thread_busy_wait_enter: { usec_to_wait = 45000 }
+[00:00:01.368902189] thread_busy_wait_exit: { usec_to_wait = 45000 }
+[00:00:01.368923716] thread_switched_out: { thread_id = 805307104, name = "maintenance" }
+[00:00:01.368929229] thread_switched_in: { thread_id = 805307288, name = "control" }
+[00:00:01.368945069] named_event: { name = "control_event_compl", arg0 = 72, arg1 = 45 }
+
+Interpretation: sequence 72 became ready, then maintenance ran its 45 ms busy wait
+before control was scheduled. The completion marker has the same sequence number
+and reports 45 ms latency, exceeding the 10 ms response-time guarantee.
+The completion event name is truncated in CTF output; its argument fields remain
+intact (arg0 is sequence, arg1 is latency in milliseconds).
