@@ -11,7 +11,9 @@ Event sequence: 72
 [00:00:01.368945069] named_event: { name = "control_event_compl", arg0 = 72, arg1 = 45 }
 
 Interpretation: sequence 72 became ready, then maintenance ran its 45 ms busy wait
-before control was scheduled. The completion marker has the same sequence number
-and reports 45 ms latency, exceeding the 10 ms response-time guarantee.
-The completion event name is truncated in CTF output; its argument fields remain
-intact (arg0 is sequence, arg1 is latency in milliseconds).
+before control received the event. In this capture the end marker was named
+"control_event_complete" and emitted immediately after dequeue; CTF displays
+the name truncated as "control_event_compl". Its arg0 matches the ready marker,
+and arg1=45 is the start latency in milliseconds, exceeding the 10 ms guarantee.
+The current source names this end marker "control_received" to make clear that
+it marks event receipt, not completion of all control work.

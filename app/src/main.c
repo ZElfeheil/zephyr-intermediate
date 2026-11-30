@@ -66,50 +66,60 @@ static void control_fn(void *p1, void *p2, void *p3)
             continue;
         }
 
-        LOG_INF("[CONTROL] processed seq=%u", event.seq);
+        /*
+         * The 10 ms guarantee is a response-start guarantee:
+         * - start: timer expiry, timestamped in event.ready_ms (control_ready)
+         * - end:   control_fn receives the dequeued event (control_received)
+         *
+         * This measures time to start handling the event, not the duration
+         * of all control work. Full processing time would need a separate
+         * timestamp when that work finishes.
+         */
+        uint32_t start_latency_ms = k_uptime_get_32() - event.ready_ms;
+        sys_trace_named_event("control_received", event.seq, start_latency_ms);
 
         BUILD_ASSERT(CONTROL_RESPONSE_GUARANTEE_MS == 10U,
                      "control response-time guarantee must be 10 ms");
 
         /*
-         * Latency comparison measured on FRDM-MCXN947
+         * Start-latency comparison measured on FRDM-MCXN947
          *
          * Both tests used the same workload:
          *   event period       = 250 ms
          *   maintenance load   = 45 ms
-         *   response deadline  = 10 ms
+         *   response-start deadline = 10 ms
          *
          * BEFORE: original priorities (control=7, maintenance=4)
          *
-         *   seq=98:  latency=45 ms, deadline_miss_count=99
-         *   seq=102: latency=45 ms, deadline_miss_count=103
+         *   seq=98:  start_latency=45 ms, deadline_miss_count=99
+         *   seq=102: start_latency=45 ms, deadline_miss_count=103
          *
          * Maintenance had the higher priority and ran for 45 ms before
-         * control. Therefore, control exceeded its 10 ms deadline. Warning
-         * rate limiting hid three repeated messages, but the counter still
-         * recorded every deadline miss (99 increased to 103).
+         * control received the event. Therefore, control exceeded its 10 ms
+         * response-start deadline. Warning rate limiting hid three repeated
+         * messages, but the counter still recorded every miss (99 increased
+         * to 103).
          *
          * AFTER: corrected priorities (control=3, maintenance=4)
          *
-         *   seq=112: latency=0 ms
-         *   seq=114: latency=0 ms
-         *   seq=118: latency=0 ms
+         *   seq=112: start_latency=0 ms
+         *   seq=114: start_latency=0 ms
+         *   seq=118: start_latency=0 ms
          *
          * Control now has the higher priority and runs before maintenance.
-         * Its measured latency is 0 ms, within the 10 ms deadline, and no
-         * deadline-miss warnings occur.
+         * Its measured start latency is 0 ms, within the 10 ms guarantee, and
+         * no deadline-miss warnings occur. This does not measure full control
+         * processing duration.
          */
-        uint32_t latency_ms = k_uptime_get_32()- event.ready_ms;
-        if (latency_ms > CONTROL_RESPONSE_GUARANTEE_MS) {
+        if (start_latency_ms > CONTROL_RESPONSE_GUARANTEE_MS) {
             deadline_misses++;
             LOG_WRN_RATELIMIT(
-                "deadline_miss count=%u seq=%u latency_ms=%u deadline_miss_count=%u",
-                deadline_misses, event.seq, latency_ms, deadline_misses);
+                "deadline_miss count=%u seq=%u start_latency_ms=%u deadline_miss_count=%u",
+                deadline_misses, event.seq, start_latency_ms, deadline_misses);
         } else {
-                LOG_INF("[Control] event_done seq=%u latency=%ums",
-                    event.seq, latency_ms);
+                LOG_INF("[CONTROL] event_received seq=%u start_latency_ms=%u",
+                    event.seq, start_latency_ms);
         }
-        sys_trace_named_event("control_event_complete", event.seq, latency_ms);
     }
 }
 
@@ -135,16 +145,16 @@ K_THREAD_DEFINE(control, STACK_SIZE, control_fn,
 K_THREAD_DEFINE(maintenance, STACK_SIZE, maintenance_fn,
                 NULL, NULL, NULL, MAINTENANCE_PRIORITY, 0, 0);
 
-/* Kernel-shell inspection on the board:
+/* Original-priority kernel-shell inspection on the board:
  * - maintenance: priority 4, pending, stack usage 12%
  * - control: priority 7, pending, stack usage 17%
  * - shell_uart: priority 14, queued, stack usage 55%
  * - logging: priority 14, pending, stack usage 64%
  * - idle: priority 15, stack usage 37%
  *
- * Stack headroom is healthy. The observed 45 ms deadline misses are caused
- * by maintenance_fn's busy wait delaying the lower-priority control thread,
- * which has a 10 ms response-time guarantee.
+ * Stack headroom is healthy. In the original configuration, the observed
+ * 45 ms response-start misses were caused by maintenance_fn's busy wait
+ * delaying control from receiving the queued event within 10 ms.
  */
 
 int main(void)

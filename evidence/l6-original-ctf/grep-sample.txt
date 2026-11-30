@@ -1,0 +1,29 @@
+Excerpt from:
+  grep -nE 'control_ready|control_done|maintenance|control|thread_switched|thread_busy_wait' \
+    evidence/l6-original-ctf-decoded.txt
+
+7:[00:00:01.323847776] thread_sched_ready: { thread_id = 805307288, name = "control" }
+10:[00:00:01.323861689] thread_sched_ready: { thread_id = 805307104, name = "maintenance" }
+12:[00:00:01.323872696] named_event: { name = "control_ready", arg0 = 72, arg1 = 18503 }
+15:[00:00:01.323885802] thread_switched_out: { thread_id = 805309680, name = "idle" }
+16:[00:00:01.323891309] thread_switched_in: { thread_id = 805307104, name = "maintenance" }
+18:[00:00:01.323898756] thread_busy_wait_enter: { usec_to_wait = 45000 }
+23:[00:00:01.368902189] thread_busy_wait_exit: { usec_to_wait = 45000 }
+26:[00:00:01.368918142] thread_sched_pend: { thread_id = 805307104, name = "maintenance" }
+27:[00:00:01.368923716] thread_switched_out: { thread_id = 805307104, name = "maintenance" }
+28:[00:00:01.368929229] thread_switched_in: { thread_id = 805307288, name = "control" }
+30:[00:00:01.368945069] named_event: { name = "control_event_compl", arg0 = 72, arg1 = 45 }
+
+How to read this sample:
+- The number before each colon is the line number in l6-original-ctf-decoded.txt, not the
+  control event sequence number.
+- In named_event, arg0=72 identifies control sequence 72. Its end marker has
+  the same arg0, so the ready and receive records belong to that event.
+- Maintenance becomes the running thread and enters a 45000 us (45 ms) busy
+  wait. Control cannot run during that interval.
+- After maintenance blocks, the scheduler switches to control. The captured
+  end marker reports arg1=45: 45 ms from timer expiry to dequeue, exceeding the
+  10 ms response-start limit. This trace predates the source rename to
+  control_received; the end marker does not mean all control work completed.
+- Zephyr priorities use smaller numbers for higher priority. Maintenance=4 is
+  therefore higher priority than control=7 in this captured run.
